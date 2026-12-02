@@ -49,16 +49,51 @@ namespace AK.Tests.Conventions
 			return result;
 		}
 
-		/// <summary>The top-level types written in <paramref name="assembly"/>; the ones the compiler adds are left out.</summary>
+		// Unity's DOTS code generators add these to every assembly with ECS systems or Burst jobs: the Entities source
+		// generator's type registry, in a namespace of its own, and the Entities and Collections IL post-processors'
+		// registration classes, internal and in the global namespace under a hashed name. They carry no attribute in
+		// common, so they are known by the names their generators give them.
+		private const string EntitiesRegistryNamespace = "Unity.Entities.CodeGeneratedRegistry";
+
+		private static readonly string[] PostProcessorOutputPrefixes =
+		{
+			"__UnmanagedPostProcessorOutput__",
+			"__JobReflectionRegistrationOutput__",
+		};
+
+		/// <summary>The top-level types written in <paramref name="assembly"/>; the ones the compiler and Unity's code generators add are left out.</summary>
 		internal static IEnumerable<Type> WrittenTypes(Assembly assembly)
 		{
 			foreach (Type type in assembly.GetTypes())
 			{
-				if (!type.IsNested && !type.IsDefined(typeof(CompilerGeneratedAttribute), false))
+				if (!type.IsNested && !type.IsDefined(typeof(CompilerGeneratedAttribute), false) && !IsDotsGenerated(type))
 				{
 					yield return type;
 				}
 			}
+		}
+
+		private static bool IsDotsGenerated(Type type)
+		{
+			if (type.Namespace == EntitiesRegistryNamespace)
+			{
+				return true;
+			}
+
+			if (type.Namespace != null || type.IsPublic)
+			{
+				return false;
+			}
+
+			foreach (string prefix in PostProcessorOutputPrefixes)
+			{
+				if (type.Name.StartsWith(prefix, StringComparison.Ordinal))
+				{
+					return true;
+				}
+			}
+
+			return false;
 		}
 
 		/// <summary>Whether the dotted <paramref name="name"/> is <paramref name="root"/> or a name inside it.</summary>
