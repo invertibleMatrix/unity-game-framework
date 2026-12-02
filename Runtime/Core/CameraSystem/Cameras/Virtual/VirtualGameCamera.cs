@@ -47,6 +47,10 @@ namespace AK.Systems
 
 		private bool _isBound;
 
+		// The impulse source's own duration, read before the first Shake changes it.
+		private float _impulseDuration;
+		private bool  _impulseDurationKnown;
+
 		public CameraRole Role       => CameraRole.Virtual;
 		public int        LayerOrder => 0;
 		public GameObject GameObject => gameObject;
@@ -160,12 +164,24 @@ namespace AK.Systems
 			}
 		}
 
+		/// <summary>
+		/// Sends an impulse of <paramref name="intensity"/> from the impulse source, lasting <paramref name="duration"/>
+		/// seconds, or the source's own duration when it is 0 or less. The brain's camera shakes only when its virtual
+		/// camera listens (a CinemachineImpulseListener on it). Without an impulse source it does nothing.
+		/// </summary>
 		public virtual void Shake(float intensity, float duration)
 		{
-			if (_impulseSource != null)
+			if (_impulseSource == null) return;
+
+			CinemachineImpulseDefinition definition = _impulseSource.ImpulseDefinition;
+			if (!_impulseDurationKnown)
 			{
-				_impulseSource.GenerateImpulseWithVelocity(Vector3.one * intensity);
+				_impulseDuration      = definition.ImpulseDuration;
+				_impulseDurationKnown = true;
 			}
+
+			definition.ImpulseDuration = duration > 0f ? duration : _impulseDuration;
+			_impulseSource.GenerateImpulseWithVelocity(Vector3.one * intensity);
 		}
 
 		private Camera ResolveBrainCamera()
