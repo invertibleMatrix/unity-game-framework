@@ -130,6 +130,42 @@ namespace AK.Tests.Entities.Animation
 		}
 
 		[Test]
+		public void Bake_LeavesOutTheExcludedRenderers()
+		{
+			GameObject rig = NewRig(out Material bodyA, out _);
+			Result<VatBakeData> result = VatSampler.Sample(rig, new[] { NewClip("Bend", loop: false) }, FrameRate, MaxWidth, false, new[] { "Shell" });
+			Assert.IsTrue(result.IsOk, result.ToString());
+			var mesh = new Mesh();
+			_created.Add(mesh);
+			result.Value.FillMesh(mesh, "Rig_VAT");
+
+			Assert.AreEqual(new[] { "Body" }, result.Value.RendererPaths);
+			Assert.AreEqual(6, mesh.vertexCount, "the body's six vertices, no shell");
+			Assert.AreEqual(2, mesh.subMeshCount);
+			Assert.AreEqual(new[] { bodyA, null }, result.Value.Materials);
+			Assert.AreEqual(new[] { "Body" }, System.Array.ConvertAll(VatSampler.Renderers(rig, new[] { "Shell" }), r => r.name));
+		}
+
+		[Test]
+		public void Bake_ExcludingARendererThatIsNotThere_Fails()
+		{
+			GameObject rig = NewRig(out _, out _);
+			Result<VatBakeData> result = VatSampler.Sample(rig, new[] { NewClip("Bend", loop: false) }, FrameRate, MaxWidth, false, new[] { "Shell", "Cape" });
+
+			Assert.AreEqual(ErrorCode.NotFound, result.Code, result.ToString());
+			StringAssert.Contains("\"Cape\"", result.Detail);
+		}
+
+		[Test]
+		public void Bake_ExcludingEveryRenderer_Fails()
+		{
+			GameObject rig = NewRig(out _, out _);
+			Result<VatBakeData> result = VatSampler.Sample(rig, new[] { NewClip("Bend", loop: false) }, FrameRate, MaxWidth, false, new[] { "Body", "Shell" });
+
+			Assert.AreEqual(ErrorCode.NotFound, result.Code, result.ToString());
+		}
+
+		[Test]
 		public void Bake_WithoutSkinnedRenderers_Fails()
 		{
 			var empty = new GameObject("Empty") { hideFlags = HideFlags.DontSave };
@@ -196,6 +232,9 @@ namespace AK.Tests.Entities.Animation
 			Result<VatBakeReport> result = VatBaker.Bake(outside);
 			Assert.AreEqual(ErrorCode.InvalidState, result.Code);
 			StringAssert.Contains("Assets/", result.Detail);
+
+			var blankExclusion = new VatBakeSettings { SourcePrefab = outside.SourcePrefab, Clips = { NewClip("Bend", false) }, ExcludedRenderers = { " " } };
+			Assert.AreEqual(ErrorCode.InvalidState, VatBaker.Bake(blankExclusion).Code, "an empty exclusion");
 		}
 
 		// ------------------------------------------------------------------ the rig

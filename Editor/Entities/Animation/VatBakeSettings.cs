@@ -24,6 +24,12 @@ namespace AK.Entities.Animation.Editor
 		/// <summary>The clips, in the order the set stores them. Each keeps its name, length and loop setting.</summary>
 		public List<AnimationClip> Clips = new();
 
+		/// <summary>
+		/// SkinnedMeshRenderers the bake leaves out, by their path from the prefab root ("Shell", "Armature/Cape"): an
+		/// alternate look the game swaps in, say. A path that names no SkinnedMeshRenderer under the prefab fails the bake.
+		/// </summary>
+		public List<string> ExcludedRenderers = new();
+
 		/// <summary>Frames sampled per second of clip. The shader blends adjacent frames, so 15–20 is usually enough for a crowd.</summary>
 		public float FrameRate = 30f;
 
@@ -63,6 +69,14 @@ namespace AK.Entities.Animation.Editor
 			for (int i = 0; i < Clips.Count; i++)
 			{
 				if (Clips[i] == null) return $"Clip {i} is empty.";
+			}
+
+			if (ExcludedRenderers != null)
+			{
+				for (int i = 0; i < ExcludedRenderers.Count; i++)
+				{
+					if (string.IsNullOrWhiteSpace(ExcludedRenderers[i])) return $"Excluded renderer {i} is empty.";
+				}
 			}
 
 			if (!(FrameRate > 0f)) return $"Frame rate {FrameRate} is not above zero.";

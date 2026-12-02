@@ -48,7 +48,7 @@ namespace AK.Entities.Animation.Editor
 			VatBakeData data;
 			try
 			{
-				Result<VatBakeData> sampled = VatSampler.Sample(instance, settings.Clips, settings.FrameRate, settings.MaxTextureWidth, settings.ApplyFootIK);
+				Result<VatBakeData> sampled = VatSampler.Sample(instance, settings.Clips, settings.FrameRate, settings.MaxTextureWidth, settings.ApplyFootIK, settings.ExcludedRenderers);
 				if (sampled.IsFailed)
 				{
 					return Result<VatBakeReport>.Fail(sampled.Code, sampled.Detail);

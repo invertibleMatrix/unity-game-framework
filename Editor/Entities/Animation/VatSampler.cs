@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using AK.Kernel.Results;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.Animations;
 using UnityEngine.Playables;
@@ -21,11 +22,13 @@ namespace AK.Entities.Animation.Editor
 	internal static class VatSampler
 	{
 		/// <summary>
-		/// Bakes every active, enabled SkinnedMeshRenderer under <paramref name="root"/> over <paramref name="clips"/>.
-		/// Poses <paramref name="root"/>, and gives an Animator with an optimised hierarchy its transforms back: pass an
+		/// Bakes every active, enabled SkinnedMeshRenderer under <paramref name="root"/> over <paramref name="clips"/>,
+		/// less those <paramref name="excludedRenderers"/> names by path from <paramref name="root"/>. Poses
+		/// <paramref name="root"/>, and gives an Animator with an optimised hierarchy its transforms back: pass an
 		/// instance made for the bake, not an asset.
 		/// </summary>
-		public static Result<VatBakeData> Sample(GameObject root, IReadOnlyList<AnimationClip> clips, float frameRate, int maxWidth, bool applyFootIK)
+		public static Result<VatBakeData> Sample(GameObject root, IReadOnlyList<AnimationClip> clips, float frameRate, int maxWidth, bool applyFootIK,
+			IReadOnlyCollection<string> excludedRenderers = null)
 		{
 			if (root == null)                    return Result<VatBakeData>.Fail(ErrorCode.NullArgument, "No character to bake.");
 			if (clips == null || clips.Count == 0) return Result<VatBakeData>.Fail(ErrorCode.NullArgument, "No clips.");
@@ -52,10 +55,16 @@ namespace AK.Entities.Animation.Editor
 				AnimatorUtility.DeoptimizeTransformHierarchy(animator.gameObject);
 			}
 
-			SkinnedMeshRenderer[] renderers = Renderers(root);
+			string unmatched = UnmatchedExclusion(root, excludedRenderers);
+			if (unmatched != null)
+			{
+				return Result<VatBakeData>.Fail(ErrorCode.NotFound, $"{root.name} has no SkinnedMeshRenderer at \"{unmatched}\" to leave out.");
+			}
+
+			SkinnedMeshRenderer[] renderers = Renderers(root, excludedRenderers);
 			if (renderers.Length == 0)
 			{
-				return Result<VatBakeData>.Fail(ErrorCode.NotFound, $"{root.name} has no active, enabled SkinnedMeshRenderer with a mesh.");
+				return Result<VatBakeData>.Fail(ErrorCode.NotFound, $"{root.name} has no active, enabled SkinnedMeshRenderer with a mesh left to bake.");
 			}
 
 			VatBakeData data;
@@ -90,19 +99,72 @@ namespace AK.Entities.Animation.Editor
 			return data;
 		}
 
-		/// <summary>The renderers a bake takes from <paramref name="root"/>: active, enabled, with a mesh, in hierarchy order.</summary>
-		public static SkinnedMeshRenderer[] Renderers(GameObject root)
+		/// <summary>
+		/// The renderers a bake takes from <paramref name="root"/>: active, enabled, with a mesh, not named by path in
+		/// <paramref name="excluded"/>, in hierarchy order.
+		/// </summary>
+		public static SkinnedMeshRenderer[] Renderers(GameObject root, IReadOnlyCollection<string> excluded = null)
 		{
 			var result = new List<SkinnedMeshRenderer>();
 			foreach (SkinnedMeshRenderer renderer in root.GetComponentsInChildren<SkinnedMeshRenderer>(false))
 			{
-				if (renderer.enabled && renderer.sharedMesh != null)
+				if (renderer.enabled && renderer.sharedMesh != null && !IsExcluded(root, renderer, excluded))
 				{
 					result.Add(renderer);
 				}
 			}
 
 			return result.ToArray();
+		}
+
+		/// <summary>The first path in <paramref name="excluded"/> that names no SkinnedMeshRenderer under <paramref name="root"/>, or null.</summary>
+		public static string UnmatchedExclusion(GameObject root, IReadOnlyCollection<string> excluded)
+		{
+			if (excluded == null || excluded.Count == 0)
+			{
+				return null;
+			}
+
+			var paths = new HashSet<string>(StringComparer.Ordinal);
+			foreach (SkinnedMeshRenderer renderer in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+			{
+				paths.Add(PathFrom(root, renderer));
+			}
+
+			foreach (string path in excluded)
+			{
+				if (!paths.Contains(path))
+				{
+					return path;
+				}
+			}
+
+			return null;
+		}
+
+		private static bool IsExcluded(GameObject root, SkinnedMeshRenderer renderer, IReadOnlyCollection<string> excluded)
+		{
+			if (excluded == null || excluded.Count == 0)
+			{
+				return false;
+			}
+
+			string path = PathFrom(root, renderer);
+			foreach (string candidate in excluded)
+			{
+				if (string.Equals(candidate, path, StringComparison.Ordinal))
+				{
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		// "Body", "Armature/Shell": names from below the root down to the renderer, as animation curves address them
+		private static string PathFrom(GameObject root, Component renderer)
+		{
+			return AnimationUtility.CalculateTransformPath(renderer.transform, root.transform);
 		}
 
 		// ---------------------------------------------------------------- posing

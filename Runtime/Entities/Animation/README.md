@@ -169,6 +169,7 @@ What the sampler handles:
 - **Root motion is not baked.** Root motion is turned off while sampling, so the character animates in place and gameplay moves the entity.
 - **An Animator with Optimize Game Objects on** is de-optimised on the temporary copy, so `BakeMesh` sees posed bones. The source prefab is never touched.
 - **Only active, enabled SkinnedMeshRenderers with a mesh** are baked. MeshRenderers (a blob shadow, a prop) are left out.
+- **`ExcludedRenderers`** leaves out more SkinnedMeshRenderers by their path from the prefab root (`"Shell"`, `"Armature/Cape"`), such as an alternate outline the game swaps in. A path that names no SkinnedMeshRenderer fails the bake rather than being ignored.
 - **Cast and receive shadows** are taken from the first renderer.
 
 ### 5.1 Memory
@@ -182,4 +183,4 @@ Two textures of `W × frames·R` RGBAHalf texels (8 bytes each). A 1213-vertex c
 `UGFW/Tests/EditMode/Entities/Animation`:
 - **`VatPlaybackTests`** covers the frame math: loops, clips played once, speed, phase, continuity of `WithSpeed`, and precision an hour in.
 - **`VatClipTableTests`** covers clip planning, the layout and its shader formula, and the clip-table lookups and blob.
-- **`VatBakeTests`** bakes a procedural two-renderer rig. It checks every texel against `SampleAnimation` + `BakeMesh` in root space, and checks the combined mesh, the texture importer settings, and that GUIDs are kept on a re-bake.
+- **`VatBakeTests`** bakes a procedural two-renderer rig. It checks every texel against `SampleAnimation` + `BakeMesh` in root space, and checks the combined mesh, the texture importer settings, that GUIDs are kept on a re-bake, and that excluded renderers are left out (and a path naming none fails).
