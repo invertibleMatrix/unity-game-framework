@@ -194,7 +194,161 @@ namespace AK.Tests.Entities
 			}
 		}
 
+		// ---------------------------------------------------------------- walls
+
+		[Test]
+		public void CutLinks_AWallThinnerThanACell_StopsTheMovesAcrossIt_NotAlongIt_FarFromTheOrigin()
+		{
+			// Far from the world origin, as levels are; the wall stands between the centre columns 2 and 3 and misses both.
+			var     origin = new float2(400f, -350f);
+			NavGrid grid   = Flat(origin, new int2(6, 6));
+			try
+			{
+				CutLinks(grid, Wall(new float3(origin.x + 2.8f, 0f, origin.y), new float3(origin.x + 2.8f, 0f, origin.y + 6f), 0f, 2f));
+				NavGridView view = grid.View;
+
+				for (int z = 0; z < 6; z++)
+				{
+					Assert.AreEqual(NavCost.Plain, view.CostAt(new int2(2, z)), "the cells stay open");
+					Assert.IsFalse(view.CanMove(new int2(2, z), 0), $"row {z}: no move east across the wall");
+					Assert.IsFalse(view.CanMove(new int2(3, z), 4), $"row {z}: nor back west");
+					Assert.IsFalse(view.CanMove(new int2(2, z), 1), $"row {z}: nor diagonally");
+					Assert.IsFalse(view.CanMove(new int2(3, z), 3), $"row {z}: nor diagonally back");
+					Assert.IsTrue(view.CanMove(new int2(1, z), 0), $"row {z}: moves short of the wall stay");
+					if (z < 5) Assert.IsTrue(view.CanMove(new int2(2, z), 2), $"row {z}: and so do moves along it");
+				}
+			}
+			finally
+			{
+				grid.Dispose();
+			}
+		}
+
+		[Test]
+		public void CutLinks_SkipsWallsLowerThanAStep_AndAboveTheAgents()
+		{
+			NavGrid grid = Flat(float2.zero, new int2(6, 2));
+			try
+			{
+				CutLinks(grid, Merge(
+					Wall(new float3(1.8f, 0f, 0f), new float3(1.8f, 0f, 2f), 0f, 0.2f),     // a kerb
+					Wall(new float3(3.8f, 0f, 0f), new float3(3.8f, 0f, 2f), 2.5f, 4f)));    // a sign overhead
+				NavGridView view = grid.View;
+
+				Assert.IsTrue(view.CanMove(new int2(1, 0), 0), "a crowd steps over a kerb");
+				Assert.IsTrue(view.CanMove(new int2(3, 0), 0), "and walks under a sign");
+			}
+			finally
+			{
+				grid.Dispose();
+			}
+		}
+
+		[Test]
+		public void CutLinks_AHollowMesh_ClosesOnlyWhereItsWallsStand()
+		{
+			// A 4 m house from (2, 2) to (6, 6) with a 2 m door in its south wall, from x 3 to 5: its bounds would block
+			// all sixteen cells inside; its walls leave them open and reachable through the door.
+			NavGrid grid = Flat(float2.zero, new int2(8, 8));
+			try
+			{
+				CutLinks(grid, Merge(Merge(
+					Wall(new float3(2f, 0f, 2f), new float3(3f, 0f, 2f), 0f, 3f),
+					Wall(new float3(5f, 0f, 2f), new float3(6f, 0f, 2f), 0f, 3f)), Merge(Merge(
+					Wall(new float3(6f, 0f, 2f), new float3(6f, 0f, 6f), 0f, 3f),
+					Wall(new float3(6f, 0f, 6f), new float3(2f, 0f, 6f), 0f, 3f)),
+					Wall(new float3(2f, 0f, 6f), new float3(2f, 0f, 2f), 0f, 3f))));
+				NavGridView view = grid.View;
+
+				for (int z = 2; z < 6; z++)
+				{
+					for (int x = 2; x < 6; x++)
+					{
+						Assert.AreEqual(NavCost.Plain, view.CostAt(new int2(x, z)), $"inside cell ({x}, {z}) stays open");
+					}
+				}
+
+				Assert.IsTrue(view.CanMove(new int2(3, 3), 0), "moves inside stay");
+				Assert.IsTrue(view.CanMove(new int2(3, 1), 2), "in through the door");
+				Assert.IsTrue(view.CanMove(new int2(4, 2), 6), "and out of it");
+				Assert.IsFalse(view.CanMove(new int2(2, 1), 2), "not through the wall beside the door");
+				Assert.IsFalse(view.CanMove(new int2(1, 3), 0), "nor through the west wall");
+				Assert.IsFalse(view.CanMove(new int2(5, 5), 2), "nor the north one");
+				Assert.IsFalse(view.CanMove(new int2(2, 1), 1), "nor round the door's jamb diagonally");
+			}
+			finally
+			{
+				grid.Dispose();
+			}
+		}
+
+		[Test]
+		public void CutLinks_DropsTheDiagonals_ACutMoveStoodBeside()
+		{
+			// A post across the move from (2, 2) east only; the diagonals from (2, 2) pass clear of it.
+			NavGrid grid = Flat(float2.zero, new int2(6, 6));
+			try
+			{
+				CutLinks(grid, Wall(new float3(3f, 0f, 2.3f), new float3(3f, 0f, 2.7f), 0f, 2f));
+				NavGridView view = grid.View;
+
+				Assert.IsFalse(view.CanMove(new int2(2, 2), 0), "the move across the post is cut");
+				Assert.IsFalse(view.CanMove(new int2(2, 2), 1), "and the diagonals beside it go");
+				Assert.IsFalse(view.CanMove(new int2(2, 2), 7));
+				Assert.IsFalse(view.CanMove(new int2(3, 2), 3), "both ways");
+				Assert.IsFalse(view.CanMove(new int2(3, 2), 5));
+				Assert.IsTrue(view.CanMove(new int2(2, 2), 2), "the rest stay");
+				Assert.IsTrue(view.CanMove(new int2(2, 2), 3));
+				Assert.IsTrue(view.CanMove(new int2(2, 3), 1), "including diagonals clear of it");
+			}
+			finally
+			{
+				grid.Dispose();
+			}
+		}
+
 		// ---------------------------------------------------------------- helpers
+
+		// Flat walkable ground at height 0, linked, over size 1 m cells from origin.
+		private static NavGrid Flat(float2 origin, int2 size)
+		{
+			var grid = new NavGrid(new CellGrid(origin, 1f, size), NavGridSettings.Default, Allocator.Persistent);
+			NativeArray<byte> costs = grid.Costs;
+			for (int i = 0; i < costs.Length; i++)
+			{
+				costs[i] = NavCost.Plain;
+			}
+
+			grid.ScheduleBuildLinks(default).Complete();
+			return grid;
+		}
+
+		private static void CutLinks(NavGrid grid, (float3[] Vertices, int[] Indices) walls)
+		{
+			var vertices = new NativeArray<float3>(walls.Vertices, Allocator.Persistent);
+			var indices  = new NativeArray<int>(walls.Indices, Allocator.Persistent);
+			try
+			{
+				grid.ScheduleCutLinks(vertices, indices, default).Complete();
+			}
+			finally
+			{
+				vertices.Dispose();
+				indices.Dispose();
+			}
+		}
+
+		// An upright quad from `from` to `to` (their y ignored), from bottom to top, as two triangles.
+		private static (float3[], int[]) Wall(float3 from, float3 to, float bottom, float top)
+		{
+			return (new[]
+			{
+				new float3(from.x, bottom, from.z),
+				new float3(to.x, bottom, to.z),
+				new float3(to.x, top, to.z),
+				new float3(from.x, top, from.z),
+			}, new[] { 0, 1, 2, 0, 2, 3 });
+		}
 
 		private static NavGrid Rasterize(int2 size, (float3[] Vertices, int[] Indices) mesh)
 		{

@@ -12,9 +12,10 @@ namespace AK.Entities.Navigation
 	/// allowed moves to the eight neighbours (<see cref="NavDirections"/>).
 	///
 	/// Baking, all Burst jobs: <see cref="ScheduleRasterize"/> builds costs and heights from walkable
-	/// triangles, <see cref="ScheduleBlockObstacles"/> marks the cells under boxes as blocked, and
-	/// <see cref="ScheduleBuildLinks"/> derives the moves from costs and heights. Costs and heights
-	/// may also be written directly; run <see cref="ScheduleBuildLinks"/> after any change, because a
+	/// triangles, <see cref="ScheduleBlockObstacles"/> marks the cells under boxes as blocked,
+	/// <see cref="ScheduleBuildLinks"/> derives the moves from costs and heights, and
+	/// <see cref="ScheduleCutLinks"/> then removes the moves walls cross. Costs and heights may also be
+	/// written directly; run <see cref="ScheduleBuildLinks"/> (and the cut) after any change, because a
 	/// flow field moves only along links. A fresh grid has no walkable cell.
 	///
 	/// Moves: two neighbours link when both are walkable and the rise between their centres is at
@@ -132,6 +133,37 @@ namespace AK.Entities.Navigation
 				Heights      = _heights,
 				Links        = _links,
 			}.Schedule(_layout.CellCount, BatchSize, dependsOn);
+		}
+
+		/// <summary>
+		/// Schedules cutting the moves walls cross. A link goes, both ways, when one of the triangles
+		/// touches its path: the upright quad between the two cell centres, from
+		/// <see cref="NavGridSettings.MaxStepHeight"/> (at least 1 cm) to
+		/// <see cref="NavGridSettings.AgentHeight"/> above the ground at each end. So does every
+		/// diagonal that a cut move stood beside (see the class summary).
+		///
+		/// Cells keep their costs: this is for walls given by their surfaces (a mesh, a box's faces),
+		/// which stop a crowd where they stand however thin they are, without blocking the open
+		/// cells around them as their bounds would. The inside of a closed mesh keeps its cells, but
+		/// no move leads in. Run it after <see cref="ScheduleBuildLinks"/>, which would restore the
+		/// moves. <paramref name="vertices"/> are world positions, <paramref name="indices"/> three
+		/// per triangle; both must stay unchanged until the job completes. Single-threaded: it is a
+		/// load-time step, about the triangles' area in cells.
+		/// </summary>
+		public readonly JobHandle ScheduleCutLinks(NativeArray<float3> vertices, NativeArray<int> indices, JobHandle dependsOn)
+		{
+			float bottom = math.max(_settings.MaxStepHeight, 0.01f);
+
+			return new CutLinksJob
+			{
+				Layout      = _layout,
+				ProbeBottom = bottom,
+				ProbeTop    = math.max(_settings.AgentHeight, bottom),
+				Vertices    = vertices,
+				Indices     = indices,
+				Heights     = _heights,
+				Links       = _links,
+			}.Schedule(dependsOn);
 		}
 
 		/// <summary>Frees the arrays. Complete every job using the grid first. Safe to call twice on the same instance.</summary>
@@ -366,6 +398,159 @@ namespace AK.Entities.Navigation
 				if (!NavCost.IsWalkable(Costs[a]) || !NavCost.IsWalkable(Costs[b])) return false;
 
 				return math.abs(Heights[a] - Heights[b]) <= math.max(MaxStep, maxRise);
+			}
+		}
+
+		[BurstCompile]
+		private struct CutLinksJob : IJob
+		{
+			// An axis u × v shorter than this share of |u|·|v| (squared) comes from near-parallel edges: its direction is
+			// rounding noise, so it separates nothing.
+			private const float MinAxisShare = 1e-10f;
+
+			public CellGrid Layout;
+			public float    ProbeBottom;
+			public float    ProbeTop;
+
+			[ReadOnly] public NativeArray<float3> Vertices;
+			[ReadOnly] public NativeArray<int>    Indices;
+			[ReadOnly] public NativeArray<float>  Heights;
+			public            NativeArray<byte>   Links;
+
+			public void Execute()
+			{
+				int triangles = Indices.Length / 3;
+				for (int t = 0; t < triangles; t++)
+				{
+					Cut(Vertices[Indices[t * 3]], Vertices[Indices[t * 3 + 1]], Vertices[Indices[t * 3 + 2]]);
+				}
+
+				// A diagonal needs the four moves beside it; the cut may have taken one.
+				for (int index = 0; index < Links.Length; index++)
+				{
+					int links = Links[index];
+					if (links == 0) continue;
+
+					int2 cell = Layout.CellAt(index);
+					for (int direction = 1; direction < NavDirections.Count; direction += 2)
+					{
+						if ((links & (1 << direction)) == 0) continue;
+
+						int2 offset = NavDirections.Offset(direction);
+						int  alongX = offset.x > 0 ? 0 : 4;
+						int  alongZ = offset.y > 0 ? 2 : 6;
+						if (Has(cell, alongX) && Has(cell, alongZ)
+						    && Has(cell + new int2(offset.x, 0), alongZ) && Has(cell + new int2(0, offset.y), alongX))
+						{
+							continue;
+						}
+
+						Remove(cell, direction);
+					}
+				}
+			}
+
+			// Each link once, from the cell it leaves eastward or northward (moves 0 to 3); a link's path lies
+			// between two centres, so it can touch the triangle only if both lie within a cell of its bounds.
+			private void Cut(float3 a, float3 b, float3 c)
+			{
+				float3 low  = math.min(a, math.min(b, c));
+				float3 high = math.max(a, math.max(b, c));
+
+				float2 limit = (float2)Layout.Size;
+				int2   first = (int2)math.clamp(math.ceil((low.xz - Layout.Origin) * Layout.InverseCellSize - 1.5f), 0f, limit);
+				int2   last  = (int2)math.clamp(math.floor((high.xz - Layout.Origin) * Layout.InverseCellSize + 0.5f), -1f, limit - 1f);
+
+				for (int z = first.y; z <= last.y; z++)
+				{
+					for (int x = first.x; x <= last.x; x++)
+					{
+						var cell  = new int2(x, z);
+						int index = Layout.IndexOf(cell);
+						if (Links[index] == 0) continue;
+
+						for (int direction = 0; direction < 4; direction++)
+						{
+							if ((Links[index] & (1 << direction)) == 0) continue;
+
+							int2 across = cell + NavDirections.Offset(direction);
+							if (Crosses(cell, index, across, a, b, c, low, high))
+							{
+								Remove(cell, direction);
+							}
+						}
+					}
+				}
+			}
+
+			// Whether triangle (a, b, c), with bounds low..high, touches the path from `cell` to `across`.
+			private bool Crosses(int2 cell, int index, int2 across, float3 a, float3 b, float3 c, float3 low, float3 high)
+			{
+				float2 from    = Layout.CenterOf(cell);
+				float2 to      = Layout.CenterOf(across);
+				float  fromY   = Heights[index];
+				float  toY     = Heights[Layout.IndexOf(across)];
+				float3 pathLow  = new(math.min(from.x, to.x), math.min(fromY, toY) + ProbeBottom, math.min(from.y, to.y));
+				float3 pathHigh = new(math.max(from.x, to.x), math.max(fromY, toY) + ProbeTop, math.max(from.y, to.y));
+				if (math.any(pathHigh < low) || math.any(high < pathLow)) return false;
+
+				// Relative to the path's first corner, so world coordinates far from the origin keep their precision.
+				var    origin   = new float3(from.x, fromY + ProbeBottom, from.y);
+				float3 fromTop  = new float3(from.x, fromY + ProbeTop, from.y) - origin;
+				float3 toBottom = new float3(to.x, toY + ProbeBottom, to.y) - origin;
+				float3 toTop    = new float3(to.x, toY + ProbeTop, to.y) - origin;
+				a -= origin;
+				b -= origin;
+				c -= origin;
+
+				return Touch(float3.zero, toBottom, toTop, a, b, c) || Touch(float3.zero, toTop, fromTop, a, b, c);
+			}
+
+			private bool Has(int2 cell, int direction) => Layout.Contains(cell) && (Links[Layout.IndexOf(cell)] & (1 << direction)) != 0;
+
+			// Removes a move and its reverse.
+			private void Remove(int2 cell, int direction)
+			{
+				int index = Layout.IndexOf(cell);
+				Links[index] = (byte)(Links[index] & ~(1 << direction));
+
+				int2 across = cell + NavDirections.Offset(direction);
+				if (!Layout.Contains(across)) return;
+
+				int other = Layout.IndexOf(across);
+				Links[other] = (byte)(Links[other] & ~(1 << ((direction + 4) & 7)));
+			}
+
+			// The separating axis test for two triangles: both normals, the nine cross products of an edge of each, and
+			// each normal crossed with its own edges, which part triangles that share a plane. Touching counts as meeting.
+			private static bool Touch(float3 p0, float3 p1, float3 p2, float3 q0, float3 q1, float3 q2)
+			{
+				var p = new float3x3(p0, p1, p2);
+				var q = new float3x3(q0, q1, q2);
+
+				float3 e0 = p1 - p0, e1 = p2 - p1, e2 = p0 - p2;
+				float3 f0 = q1 - q0, f1 = q2 - q1, f2 = q0 - q2;
+				float3 n  = math.cross(e0, e1);
+				float3 m  = math.cross(f0, f1);
+
+				return !(Separates(e0, e1, p, q) || Separates(f0, f1, p, q)
+				         || Separates(e0, f0, p, q) || Separates(e0, f1, p, q) || Separates(e0, f2, p, q)
+				         || Separates(e1, f0, p, q) || Separates(e1, f1, p, q) || Separates(e1, f2, p, q)
+				         || Separates(e2, f0, p, q) || Separates(e2, f1, p, q) || Separates(e2, f2, p, q)
+				         || Separates(n, e0, p, q) || Separates(n, e1, p, q) || Separates(n, e2, p, q)
+				         || Separates(m, f0, p, q) || Separates(m, f1, p, q) || Separates(m, f2, p, q));
+			}
+
+			// Whether the axis u × v parts the triangles' projections. Nearly parallel u and v give no axis.
+			private static bool Separates(float3 u, float3 v, float3x3 p, float3x3 q)
+			{
+				float3 axis = math.cross(u, v);
+				if (math.lengthsq(axis) <= MinAxisShare * math.lengthsq(u) * math.lengthsq(v)) return false;
+
+				float a0 = math.dot(axis, p.c0), a1 = math.dot(axis, p.c1), a2 = math.dot(axis, p.c2);
+				float b0 = math.dot(axis, q.c0), b1 = math.dot(axis, q.c1), b2 = math.dot(axis, q.c2);
+				return math.max(a0, math.max(a1, a2)) < math.min(b0, math.min(b1, b2))
+				       || math.max(b0, math.max(b1, b2)) < math.min(a0, math.min(a1, a2));
 			}
 		}
 	}

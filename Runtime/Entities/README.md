@@ -102,6 +102,7 @@ The per-cell array is fixed by the grid. The per-agent arrays grow to `max(count
 - `ScheduleRasterize(vertices, indices)` makes every cell whose centre lies under a triangle walkable, at the triangle's height there. It skips triangles steeper than `MaxSlopeDegrees`; where triangles overlap, the highest wins.
 - `ScheduleBlockObstacles(NativeArray<NavObstacle>)` blocks cells whose agent column (from a step above the ground to `AgentHeight`) intersects an oriented box. Boxes overhead or lower than a step are ignored.
 - `ScheduleBuildLinks()` links two neighbours when the rise between them is at most `max(MaxStepHeight, run × tan(MaxSlopeDegrees))`. A diagonal also needs both side cells linked to both ends, so no corner is cut.
+- `ScheduleCutLinks(vertices, indices)` removes, both ways, every link whose path (the upright quad between the two centres, from a step above the ground to `AgentHeight`) a wall triangle touches, and every diagonal beside a removed link. Cells keep their costs. Use it for walls given by their surfaces: a mesh obstacle, whose bounds would block the open ground around and inside it, or a fence thinner than a cell, which misses every cell centre.
 
 Run them in that order once per level, or again after the level changes.
 
