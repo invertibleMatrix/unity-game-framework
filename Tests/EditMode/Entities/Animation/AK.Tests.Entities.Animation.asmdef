@@ -1,0 +1,36 @@
+{
+    "name": "AK.Tests.Entities.Animation",
+    "rootNamespace": "AK.Tests.Entities.Animation",
+    "references": [
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner",
+        "AK.Kernel",
+        "AK.Entities.Animation",
+        "AK.Entities.Animation.Editor",
+        "Unity.Entities",
+        "Unity.Collections",
+        "Unity.Mathematics"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS",
+        "UGFW_ENTITIES_GRAPHICS"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.entities.graphics",
+            "expression": "1.0.0",
+            "define": "UGFW_ENTITIES_GRAPHICS"
+        }
+    ],
+    "noEngineReferences": false
+}

@@ -1,0 +1,30 @@
+{
+    "name": "AK.Entities.Animation.Editor",
+    "rootNamespace": "AK.Entities.Animation.Editor",
+    "references": [
+        "AK.Kernel",
+        "AK.Entities.Animation",
+        "Unity.Entities",
+        "Unity.Collections",
+        "Unity.Mathematics"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "UGFW_ENTITIES_GRAPHICS"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.entities.graphics",
+            "expression": "1.0.0",
+            "define": "UGFW_ENTITIES_GRAPHICS"
+        }
+    ],
+    "noEngineReferences": false
+}

@@ -1,0 +1,31 @@
+{
+    "name": "AK.Entities.Animation",
+    "rootNamespace": "AK.Entities.Animation",
+    "references": [
+        "AK.Kernel",
+        "Unity.Entities",
+        "Unity.Entities.Hybrid",
+        "Unity.Entities.Graphics",
+        "Unity.Burst",
+        "Unity.Collections",
+        "Unity.Mathematics",
+        "Unity.Transforms"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UGFW_ENTITIES_GRAPHICS"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.entities.graphics",
+            "expression": "1.0.0",
+            "define": "UGFW_ENTITIES_GRAPHICS"
+        }
+    ],
+    "noEngineReferences": false
+}
