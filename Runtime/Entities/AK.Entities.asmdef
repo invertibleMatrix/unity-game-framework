@@ -1,0 +1,30 @@
+{
+    "name": "AK.Entities",
+    "rootNamespace": "AK.Entities",
+    "references": [
+        "AK.Kernel",
+        "AK.Core",
+        "Unity.Entities",
+        "Unity.Burst",
+        "Unity.Collections",
+        "Unity.Mathematics",
+        "Unity.Transforms"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UGFW_ENTITIES"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.entities",
+            "expression": "1.5.0",
+            "define": "UGFW_ENTITIES"
+        }
+    ],
+    "noEngineReferences": false
+}
