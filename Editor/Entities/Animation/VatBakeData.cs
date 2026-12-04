@@ -46,8 +46,11 @@ namespace AK.Entities.Animation.Editor
 		/// <summary>Bounds of every vertex of every frame captured so far, in the root's local space.</summary>
 		public Bounds Bounds => _bounds;
 
-		/// <summary>Plans a bake of <paramref name="renderers"/> over <paramref name="clips"/> and fills in everything but the poses.</summary>
-		public VatBakeData(SkinnedMeshRenderer[] renderers, IReadOnlyList<AnimationClip> clips, float frameRate, int maxWidth)
+		/// <summary>
+		/// Plans a bake of <paramref name="renderers"/> over <paramref name="clips"/>, each cut to its entry of
+		/// <paramref name="lengths"/> (<see cref="BakedLength"/>), and fills in everything but the poses.
+		/// </summary>
+		public VatBakeData(SkinnedMeshRenderer[] renderers, IReadOnlyList<AnimationClip> clips, float frameRate, int maxWidth, IReadOnlyList<float> lengths = null)
 		{
 			FrameRate = frameRate;
 			Clips     = new VatClip[clips.Count];
@@ -56,7 +59,7 @@ namespace AK.Entities.Animation.Editor
 			int frames = 0;
 			for (int i = 0; i < clips.Count; i++)
 			{
-				Clips[i]     = VatClip.Plan(frames, clips[i].length, clips[i].isLooping, frameRate);
+				Clips[i]     = VatClip.Plan(frames, BakedLength(clips[i], lengths, i), clips[i].isLooping, frameRate);
 				ClipNames[i] = clips[i].name;
 				frames      += Clips[i].FrameCount;
 			}
@@ -95,6 +98,38 @@ namespace AK.Entities.Animation.Editor
 			Uv1    = CopyUvs(renderers, 1, vertexCount);
 			Colors = CopyColors(renderers, vertexCount);
 			CopySubmeshes(renderers);
+		}
+
+		/// <summary>
+		/// The seconds of <paramref name="clip"/> a bake takes: its entry <paramref name="index"/> of
+		/// <paramref name="lengths"/> when there is one above 0 and short of the clip's end, else the whole clip.
+		/// </summary>
+		public static float BakedLength(AnimationClip clip, IReadOnlyList<float> lengths, int index)
+		{
+			float length = lengths != null && index < lengths.Count ? lengths[index] : 0f;
+			return length > 0f && length < clip.length ? length : clip.length;
+		}
+
+		/// <summary>
+		/// What is wrong with cutting <paramref name="clips"/> to <paramref name="lengths"/>, or null when nothing is: a
+		/// length that is negative or not a number, more lengths than clips, or a looping clip cut short of its end.
+		/// </summary>
+		public static string LengthProblem(IReadOnlyList<AnimationClip> clips, IReadOnlyList<float> lengths)
+		{
+			if (lengths == null) return null;
+			if (lengths.Count > clips.Count) return $"{lengths.Count} clip lengths for {clips.Count} clips.";
+
+			for (int i = 0; i < lengths.Count; i++)
+			{
+				float length = lengths[i];
+				if (float.IsNaN(length) || length < 0f) return $"Clip {i}'s length {length} is not 0 or more.";
+				if (clips[i] != null && clips[i].isLooping && length > 0f && length < clips[i].length)
+				{
+					return $"Clip {i} ({clips[i].name}) loops, so it cannot be cut to {length} s of its {clips[i].length} s.";
+				}
+			}
+
+			return null;
 		}
 
 		// ---------------------------------------------------------------- capture

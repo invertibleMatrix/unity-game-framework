@@ -25,6 +25,14 @@ namespace AK.Entities.Animation.Editor
 		public List<AnimationClip> Clips = new();
 
 		/// <summary>
+		/// How many seconds of each clip to bake from its start, by its index in <see cref="Clips"/>: a clip that plays
+		/// once cut where its motion ends (a death, where the body comes to rest), the rest never sampled or stored. A
+		/// missing entry, 0, or a length past the clip's end bakes the whole clip. A looping clip cannot be cut, as it
+		/// would no longer close.
+		/// </summary>
+		public List<float> ClipLengths = new();
+
+		/// <summary>
 		/// SkinnedMeshRenderers the bake leaves out, by their path from the prefab root ("Shell", "Armature/Cape"): an
 		/// alternate look the game swaps in, say. A path that names no SkinnedMeshRenderer under the prefab fails the bake.
 		/// </summary>
@@ -70,6 +78,9 @@ namespace AK.Entities.Animation.Editor
 			{
 				if (Clips[i] == null) return $"Clip {i} is empty.";
 			}
+
+			string cut = VatBakeData.LengthProblem(Clips, ClipLengths);
+			if (cut != null) return cut;
 
 			if (ExcludedRenderers != null)
 			{

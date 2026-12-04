@@ -23,12 +23,13 @@ namespace AK.Entities.Animation.Editor
 	{
 		/// <summary>
 		/// Bakes every active, enabled SkinnedMeshRenderer under <paramref name="root"/> over <paramref name="clips"/>,
-		/// less those <paramref name="excludedRenderers"/> names by path from <paramref name="root"/>. Poses
+		/// each cut to its entry of <paramref name="lengths"/> (<see cref="VatBakeSettings.ClipLengths"/>), less the
+		/// renderers <paramref name="excludedRenderers"/> names by path from <paramref name="root"/>. Poses
 		/// <paramref name="root"/>, and gives an Animator with an optimised hierarchy its transforms back: pass an
 		/// instance made for the bake, not an asset.
 		/// </summary>
 		public static Result<VatBakeData> Sample(GameObject root, IReadOnlyList<AnimationClip> clips, float frameRate, int maxWidth, bool applyFootIK,
-			IReadOnlyCollection<string> excludedRenderers = null)
+			IReadOnlyCollection<string> excludedRenderers = null, IReadOnlyList<float> lengths = null)
 		{
 			if (root == null)                    return Result<VatBakeData>.Fail(ErrorCode.NullArgument, "No character to bake.");
 			if (clips == null || clips.Count == 0) return Result<VatBakeData>.Fail(ErrorCode.NullArgument, "No clips.");
@@ -41,6 +42,9 @@ namespace AK.Entities.Animation.Editor
 				if (clips[i] == null) return Result<VatBakeData>.Fail(ErrorCode.NullArgument, $"Clip {i} is empty.");
 				humanoid |= clips[i].humanMotion;
 			}
+
+			string cut = VatBakeData.LengthProblem(clips, lengths);
+			if (cut != null) return Result<VatBakeData>.Fail(ErrorCode.InvalidState, cut);
 
 			Animator animator = root.GetComponentInChildren<Animator>(true);
 			if (humanoid && (animator == null || animator.avatar == null || !animator.avatar.isHuman))
@@ -70,7 +74,7 @@ namespace AK.Entities.Animation.Editor
 			VatBakeData data;
 			try
 			{
-				data = new VatBakeData(renderers, clips, frameRate, maxWidth);
+				data = new VatBakeData(renderers, clips, frameRate, maxWidth, lengths);
 			}
 			catch (ArgumentException exception)
 			{

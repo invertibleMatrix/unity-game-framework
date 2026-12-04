@@ -170,6 +170,7 @@ What the sampler handles:
 - **An Animator with Optimize Game Objects on** is de-optimised on the temporary copy, so `BakeMesh` sees posed bones. The source prefab is never touched.
 - **Only active, enabled SkinnedMeshRenderers with a mesh** are baked. MeshRenderers (a blob shadow, a prop) are left out.
 - **`ExcludedRenderers`** leaves out more SkinnedMeshRenderers by their path from the prefab root (`"Shell"`, `"Armature/Cape"`), such as an alternate outline the game swaps in. A path that names no SkinnedMeshRenderer fails the bake rather than being ignored.
+- **`ClipLengths`** cuts clips that play once, by index: `ClipLengths = { 0f, 1.2f }` bakes the first clip whole and the second's first 1.2 s, its last frame the pose at the cut, where playback holds. Cut a death where the body comes to rest and the frames after it cost nothing. A missing entry, 0 or a length past the end bakes the whole clip; a negative length, more lengths than clips, or a looping clip cut short (it would no longer close) fails the bake.
 - **Cast and receive shadows** are taken from the first renderer.
 
 ### 5.1 Memory

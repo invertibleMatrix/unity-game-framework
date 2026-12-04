@@ -48,7 +48,8 @@ namespace AK.Entities.Animation.Editor
 			VatBakeData data;
 			try
 			{
-				Result<VatBakeData> sampled = VatSampler.Sample(instance, settings.Clips, settings.FrameRate, settings.MaxTextureWidth, settings.ApplyFootIK, settings.ExcludedRenderers);
+				Result<VatBakeData> sampled = VatSampler.Sample(instance, settings.Clips, settings.FrameRate, settings.MaxTextureWidth, settings.ApplyFootIK, settings.ExcludedRenderers,
+				                                                settings.ClipLengths);
 				if (sampled.IsFailed)
 				{
 					return Result<VatBakeReport>.Fail(sampled.Code, sampled.Detail);
@@ -86,7 +87,7 @@ namespace AK.Entities.Animation.Editor
 			}
 
 			Mesh mesh = LoadOrCreate($"{folder}/{name}_VatMesh.asset", () => new Mesh(), out bool newMesh);
-			data.FillMesh(mesh, name + "_VAT");
+			data.FillMesh(mesh, name + "_VatMesh");
 			Save(mesh, $"{folder}/{name}_VatMesh.asset", newMesh);
 
 			VatAnimationSet set = LoadOrCreate($"{folder}/{name}_VatAnimation.asset", ScriptableObject.CreateInstance<VatAnimationSet>, out bool newSet);

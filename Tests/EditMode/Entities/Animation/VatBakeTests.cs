@@ -95,6 +95,76 @@ namespace AK.Tests.Entities.Animation
 		}
 
 		[Test]
+		public void Bake_CutsAClipToItsLength_SamplingOnlyWhatIsKept()
+		{
+			GameObject rig   = NewRig(out _, out _);
+			var        clips = new[] { NewClip("Bend", loop: false), NewClip("Sway", loop: true) };
+
+			Result<VatBakeData> result = VatSampler.Sample(rig, clips, FrameRate, MaxWidth, false, null, new[] { 0.5f });
+			Assert.IsTrue(result.IsOk, result.ToString());
+			VatBakeData data = result.Value;
+
+			Assert.AreEqual(6, data.Clips[0].FrameCount, "half a second once at 10 fps: both ends");
+			Assert.AreEqual(0.5f, data.Clips[0].Length, "the cut is the clip's length");
+			Assert.AreEqual(6, data.Clips[1].FirstFrame, "the next clip follows the cut");
+			Assert.AreEqual(10, data.Clips[1].FrameCount, "a clip without a length bakes whole");
+			Assert.AreEqual(16, data.Layout.FrameCount);
+
+			SkinnedMeshRenderer[] renderers = VatSampler.Renderers(rig);
+			var reference = new Mesh();
+			_created.Add(reference);
+			VatClip cut = data.Clips[0];
+			for (int frame = 0; frame < cut.FrameCount; frame++)
+			{
+				clips[0].SampleAnimation(rig, cut.SampleTime(frame));
+				int vertex = 0;
+				foreach (SkinnedMeshRenderer renderer in renderers)
+				{
+					renderer.BakeMesh(reference, true);
+					Matrix4x4 toRoot    = rig.transform.worldToLocalMatrix * renderer.transform.localToWorldMatrix;
+					Vector3[] positions = reference.vertices;
+					for (int i = 0; i < positions.Length; i++, vertex++)
+					{
+						AssertNear(toRoot.MultiplyPoint3x4(positions[i]), data.PositionAt(vertex, cut.FirstFrame + frame), $"Bend frame {frame} vertex {vertex}");
+					}
+				}
+			}
+
+			Assert.AreEqual(0.5f, cut.SampleTime(cut.FrameCount - 1), "the last frame is the pose at the cut");
+		}
+
+		[Test]
+		public void Bake_LengthsOfZeroOrPastTheEnd_BakeTheWholeClip()
+		{
+			var clips = new[] { NewClip("Bend", loop: false), NewClip("Sway", loop: true) };
+
+			Result<VatBakeData> result = VatSampler.Sample(NewRig(out _, out _), clips, FrameRate, MaxWidth, false, null, new[] { 0f, 3f });
+			Assert.IsTrue(result.IsOk, result.ToString());
+
+			Assert.AreEqual(11, result.Value.Clips[0].FrameCount, "0 is the whole clip");
+			Assert.AreEqual(10, result.Value.Clips[1].FrameCount, "a length past the end is the whole clip, a loop included");
+			Assert.AreEqual(1f, result.Value.Clips[1].Length);
+		}
+
+		[Test]
+		public void Bake_RefusesLengthsItCannotCut()
+		{
+			GameObject rig   = NewRig(out _, out _);
+			var        clips = new[] { NewClip("Bend", loop: false), NewClip("Sway", loop: true) };
+
+			Result<VatBakeData> loop = VatSampler.Sample(rig, clips, FrameRate, MaxWidth, false, null, new[] { 0f, 0.5f });
+			Assert.AreEqual(ErrorCode.InvalidState, loop.Code, "a loop cut short would not close");
+			StringAssert.Contains("Sway", loop.Detail);
+
+			Assert.AreEqual(ErrorCode.InvalidState, VatSampler.Sample(rig, clips, FrameRate, MaxWidth, false, null, new[] { -0.5f }).Code, "a negative length");
+			Assert.AreEqual(ErrorCode.InvalidState, VatSampler.Sample(rig, clips, FrameRate, MaxWidth, false, null, new[] { float.NaN }).Code, "not a number");
+			Assert.AreEqual(ErrorCode.InvalidState, VatSampler.Sample(rig, clips, FrameRate, MaxWidth, false, null, new[] { 0f, 0f, 0f }).Code, "more lengths than clips");
+
+			var settings = new VatBakeSettings { SourcePrefab = rig, Clips = { clips[0], clips[1] }, ClipLengths = { 0f, 0.5f } };
+			Assert.AreEqual(ErrorCode.InvalidState, VatBaker.Bake(settings).Code, "the settings refuse it before anything is sampled");
+		}
+
+		[Test]
 		public void Bake_CombinesTheRenderersIntoOneMesh()
 		{
 			GameObject rig  = NewRig(out Material bodyA, out Material shell);
@@ -214,6 +284,7 @@ namespace AK.Tests.Entities.Animation
 			AssertSameObject(report.AnimationSet, report.Prefab.GetComponent<VatAnimationAuthoring>().AnimationSet, "the prefab's set");
 			AssertSameObject(report.Mesh, report.Prefab.GetComponent<MeshFilter>().sharedMesh, "the prefab's mesh");
 			Assert.AreEqual(3, report.Prefab.GetComponent<MeshRenderer>().sharedMaterials.Length);
+			Assert.AreEqual(System.IO.Path.GetFileNameWithoutExtension(AssetDatabase.GetAssetPath(report.Mesh)), report.Mesh.name, "the mesh is named as its file");
 
 			Result<VatBakeReport> second = VatBaker.Bake(settings);
 			Assert.IsTrue(second.IsOk, second.ToString());
