@@ -42,6 +42,9 @@ namespace AK.Utilities.Audio
 		[Tooltip("Seconds each clip fades out over before the next one starts, and the sound when stopped. If 0, it cuts at once.")]
 		public float FadeOutDuration = 0f;
 
+		[Tooltip("If above 0, the sound fades out over this when stopped, or at StopAfterSeconds, in place of FadeOutDuration, which then fades only each clip before the next. A looping sound of one clip with no FadeOutDuration loops without a seam and still fades out as it stops.")]
+		public float StopFadeOutDuration = 0f;
+
 		[Tooltip("If ticked, every clip plays, in the listed order. Otherwise one random clip plays, or, when looping, all of them in a random order.")]
 		public bool PlayAllSequentially;
 

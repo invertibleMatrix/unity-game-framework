@@ -21,6 +21,10 @@ namespace AK.Utilities.Audio
 	///
 	/// <para>A deactivated voice pauses its timing, and Unity stops its sound. Once active again
 	/// it sounds from its next clip.</para>
+	///
+	/// <para>It sounds at its config's volume, times its fades, times its <see cref="Level"/>,
+	/// which the game sets as it plays: a crowd's murmur by how many are near, a gun's tail by
+	/// how long it has fired.</para>
 	/// </summary>
 	[RequireComponent(typeof(AudioSource))]
 	public class AudioComponent : GameEntity
@@ -39,18 +43,45 @@ namespace AK.Utilities.Audio
 		private Transform     _followTarget;
 		private System.Random _random;
 		private float         _appliedVolume = -1f;
+		private float         _level         = 1f;
 		private int           _startFrame    = -1;
+		private int           _playNumber;
 
 		public Uid<AudioConfig> ConfigId { get; private set; }
 
 		/// <summary>From <see cref="Play"/> until the voice ends: its start delay and fade-out included.</summary>
 		public bool IsPlaying => _timeline.IsPlaying;
 
+		/// <summary>
+		/// The share of its volume the voice sounds at, from 0 to 1, on top of its config's volume and its fades: 1 as
+		/// each play is bound (<see cref="Init"/>), and heard at once when set while the voice plays. Below 0 or NaN is 0,
+		/// above 1 is 1.
+		/// </summary>
+		public float Level
+		{
+			get => _level;
+			set
+			{
+				_level = value > 0f ? Mathf.Min(value, 1f) : 0f;
+
+				if (_timeline.IsPlaying)
+				{
+					ApplyVolume();
+				}
+			}
+		}
+
 		/// <summary>The config the voice plays: null before <see cref="Init"/>, and once a pooled voice has ended.</summary>
 		internal AudioConfig Config => _config;
 
 		/// <summary>Fading out to its end, after <see cref="Stop"/> or at its stop-after time.</summary>
 		internal bool IsStopping => _timeline.IsStopping;
+
+		/// <summary>
+		/// Which play the voice is in: it moves on as the voice is bound (<see cref="Init"/>), starts (<see cref="Play"/>)
+		/// and ends, so a <see cref="VoiceHandle"/> tells its own play from any later one.
+		/// </summary>
+		internal int PlayNumber => _playNumber;
 
 		/// <summary>The spawner whose pool the voice belongs to; null for a voice of your own.</summary>
 		internal AudioSpawner Owner { get; private set; }
@@ -89,12 +120,14 @@ namespace AK.Utilities.Audio
 			if (config == null) throw new ArgumentNullException(nameof(config));
 
 			Silence();
+			_playNumber++;
 
 			ConfigId      = config.IdAs<AudioConfig>();
 			_config       = config;
 			_time         = time;
 			_onStop       = onStop;
 			_followTarget = null;
+			_level        = 1f;
 
 			_audioSource.playOnAwake           = false;
 			_audioSource.outputAudioMixerGroup = config.OutputGroup;
@@ -128,6 +161,7 @@ namespace AK.Utilities.Audio
 			}
 
 			Silence();
+			_playNumber++;
 			gameObject.SetActive(true);
 
 			if (position.HasValue)
@@ -143,7 +177,7 @@ namespace AK.Utilities.Audio
 
 			var timing = new VoiceTiming(_config.StartAfterSeconds, _config.StopAfterSeconds, _config.FadeInDuration,
 			                             _config.FadeOutDuration, _config.LoopInterval, _config.Loop,
-			                             _config.PlayAllSequentially);
+			                             _config.PlayAllSequentially, _config.StopFadeOutDuration);
 
 			Apply(_timeline.Start(timing, BuildPlayOrder()));
 		}
@@ -210,16 +244,21 @@ namespace AK.Utilities.Audio
 				return;
 			}
 
-			float volume = _config.Volume * _timeline.Gain;
-			if (volume != _appliedVolume)
-			{
-				_appliedVolume = volume;
-				_audioSource.volume = volume;
-			}
+			ApplyVolume();
 
 			if (cue == VoiceCue.StartClip)
 			{
 				StartClip(_order[_timeline.Clip]);
+			}
+		}
+
+		private void ApplyVolume()
+		{
+			float volume = _config.Volume * _timeline.Gain * _level;
+			if (volume != _appliedVolume)
+			{
+				_appliedVolume = volume;
+				_audioSource.volume = volume;
 			}
 		}
 
@@ -239,6 +278,7 @@ namespace AK.Utilities.Audio
 		private void End()
 		{
 			Silence();
+			_playNumber++;
 			Action onStop = _onStop;
 
 			if (Owner != null)

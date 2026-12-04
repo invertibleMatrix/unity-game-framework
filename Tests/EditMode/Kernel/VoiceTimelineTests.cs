@@ -10,9 +10,9 @@ namespace AK.Tests.Kernel
 		private const float Tolerance = 1e-5f;
 
 		private static VoiceTiming Timing(double startDelay = 0d, double stopAfter = 0d, double fadeIn = 0d, double fadeOut = 0d,
-		                                  double loopInterval = 0d, bool loop = false, bool playEveryClip = false)
+		                                  double loopInterval = 0d, bool loop = false, bool playEveryClip = false, double stopFade = 0d)
 		{
-			return new VoiceTiming(startDelay, stopAfter, fadeIn, fadeOut, loopInterval, loop, playEveryClip);
+			return new VoiceTiming(startDelay, stopAfter, fadeIn, fadeOut, loopInterval, loop, playEveryClip, stopFade);
 		}
 
 		/// <summary>Starts a voice whose clips each play for <paramref name="clipSeconds"/>.</summary>
@@ -110,13 +110,22 @@ namespace AK.Tests.Kernel
 		[Test]
 		public void Timing_BelowZeroOrNaN_CountsAsZero()
 		{
-			var timing = new VoiceTiming(-1d, double.NaN, double.NegativeInfinity, -0.5d, double.NaN, false, false);
+			var timing = new VoiceTiming(-1d, double.NaN, double.NegativeInfinity, -0.5d, double.NaN, false, false, -2d);
 
 			Assert.AreEqual(0d, timing.StartDelay);
 			Assert.AreEqual(0d, timing.StopAfter);
 			Assert.AreEqual(0d, timing.FadeIn);
 			Assert.AreEqual(0d, timing.FadeOut);
 			Assert.AreEqual(0d, timing.LoopInterval);
+			Assert.AreEqual(0d, timing.StopFade);
+		}
+
+		[Test]
+		public void Timing_WithoutAStopFade_StopsOverItsFadeOut()
+		{
+			Assert.AreEqual(0d, new VoiceTiming(0d, 0d, 0d, 0.3d, 0d, false, false).StopFade, "the timing of old has none");
+			Assert.AreEqual(0.3d, Timing(fadeOut: 0.3d).StoppingFade);
+			Assert.AreEqual(0.8d, Timing(fadeOut: 0.3d, stopFade: 0.8d).StoppingFade);
 		}
 
 		// ------------------------------------------------------------------ clips
@@ -167,6 +176,93 @@ namespace AK.Tests.Kernel
 			Assert.AreEqual(0, voice.Clip);
 			Assert.AreEqual(VoiceCue.StartClip, Step(voice, 1d, 1d));
 			Assert.AreEqual(1, voice.Clip);
+		}
+
+		[Test]
+		public void ALoopingVoiceOfOneClip_HoldsIt_ForItsPlayerToLoop_UntilStopped()
+		{
+			VoiceTimeline voice = Started(Timing(fadeIn: 0.5d, loop: true), clipSeconds: 1d);
+
+			for (int i = 0; i < 10; i++)
+			{
+				Assert.AreEqual(VoiceCue.None, voice.Step(1d), "the clip is never started over");
+			}
+
+			Assert.AreEqual(VoiceStage.Holding, voice.Stage);
+			Assert.AreEqual(0, voice.Clip);
+			Assert.AreEqual(1f, voice.Gain, "faded in once");
+
+			Assert.AreEqual(VoiceCue.End, voice.Stop(), "no fade-out: it ends at once");
+		}
+
+		[Test]
+		public void ALoopingVoiceOfOneClip_StillEndsAtItsStopAfterTime()
+		{
+			VoiceTimeline voice = Started(Timing(stopAfter: 2.5d, loop: true), clipSeconds: 1d);
+
+			Assert.AreEqual(VoiceCue.None, voice.Step(2d));
+			Assert.AreEqual(VoiceCue.End, voice.Step(0.5d));
+		}
+
+		[Test]
+		public void ALoopingVoiceOfOneClip_WithAStopFade_HoldsIt_AndFadesOutAsItStops()
+		{
+			VoiceTimeline voice = Started(Timing(loop: true, stopFade: 0.5d), clipSeconds: 1d);
+
+			for (int i = 0; i < 10; i++)
+			{
+				Assert.AreEqual(VoiceCue.None, voice.Step(1d), "the clip is never started over");
+			}
+
+			Assert.AreEqual(VoiceCue.None, voice.Stop());
+			Assert.AreEqual(VoiceStage.Stopping, voice.Stage);
+			Assert.AreEqual(VoiceCue.None, voice.Step(0.25d));
+			Assert.AreEqual(0.5f, voice.Gain, Tolerance, "a quarter second into its half-second stop fade");
+			Assert.AreEqual(VoiceCue.End, voice.Step(0.25d));
+		}
+
+		[Test]
+		public void AStopFade_TakesThePlaceOfTheFadeOut_AsItStops_TheClipsStillFadingOutBetween()
+		{
+			VoiceTimeline voice = Started(Timing(fadeOut: 0.25d, playEveryClip: true, stopFade: 1d), clipCount: 2, clipSeconds: 1d);
+
+			Assert.AreEqual(VoiceCue.None, voice.Step(0.875d));
+			Assert.AreEqual(VoiceStage.FadingOut, voice.Stage, "its clip fades out over the fade-out");
+			Assert.AreEqual(0.5f, voice.Gain, Tolerance);
+			Assert.AreEqual(VoiceCue.StartClip, Step(voice, 0.125d, 1d));
+
+			Assert.AreEqual(VoiceCue.None, voice.Stop());
+			Assert.AreEqual(VoiceCue.None, voice.Step(0.5d));
+			Assert.AreEqual(0.5f, voice.Gain, Tolerance, "half way through its one-second stop fade");
+			Assert.AreEqual(VoiceCue.End, voice.Step(0.5d));
+		}
+
+		[Test]
+		public void StopAfter_EndsTheVoiceAsItsStopFadeEnds()
+		{
+			VoiceTimeline voice = Started(Timing(stopAfter: 2d, fadeOut: 0.1d, loop: true, stopFade: 0.5d), clipSeconds: 10d);
+
+			Assert.AreEqual(VoiceCue.None, voice.Step(1.5d));
+			Assert.AreEqual(VoiceStage.Stopping, voice.Stage, "it starts to stop a stop fade before its stop-after time");
+			Assert.AreEqual(VoiceCue.None, voice.Step(0.25d));
+			Assert.AreEqual(0.5f, voice.Gain, Tolerance);
+			Assert.AreEqual(VoiceCue.End, voice.Step(0.25d));
+		}
+
+		[TestCase(0.25d, 0d, Description = "a fade-out between passes")]
+		[TestCase(0d, 0.5d, Description = "a loop interval")]
+		public void ALoopingVoiceOfOneClip_ThatFadesOutOrHasALoopInterval_StartsItOverEachPass(double fadeOut, double loopInterval)
+		{
+			VoiceTimeline voice = Started(Timing(fadeOut: fadeOut, loopInterval: loopInterval, loop: true), clipSeconds: 1d);
+
+			bool startedOver = false;
+			for (int i = 0; i < 4 && !startedOver; i++)
+			{
+				startedOver = Step(voice, 0.25d, 1d) == VoiceCue.StartClip;
+			}
+
+			Assert.IsTrue(startedOver, "within the clip's second");
+			Assert.AreEqual(0, voice.Clip);
 		}
 
 		[Test]

@@ -181,7 +181,7 @@ AudioMixerController:
   m_StartSnapshot: {fileID: -7331860969939702012}
   m_SuspendThreshold: -80
   m_EnableSuspend: 1
-  m_UpdateMode: 0
+  m_UpdateMode: 1
   m_ExposedParameters:
   - guid: 34614edc3fb000148ba865092894fd91
     name: MasterVolume

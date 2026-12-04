@@ -7,6 +7,7 @@ using AK.Utilities.Audio;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Audio;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
@@ -354,6 +355,195 @@ namespace AK.Tests.Utilities
 		}
 
 		[Test]
+		public void ALoopingVoiceOfOneClip_IsNeverStartedOver_SoItsSourceLoopsItWithoutASeam()
+		{
+			AudioConfig config = MakeConfig();
+			config.Loop       = true;
+			config.PitchRange = new Vector2(0.5f, 1.5f);
+
+			AudioComponent voice = _spawner.PlayAudio(config);
+			AudioSource source = voice.GetComponent<AudioSource>();
+			float pitch = source.pitch;
+
+			for (int i = 0; i < 10; i++)
+			{
+				voice.Step(1d);
+			}
+
+			Assert.IsTrue(voice.IsPlaying);
+			Assert.IsTrue(source.loop, "its source loops it");
+			Assert.AreEqual(pitch, source.pitch, "a clip started over would have drawn a new pitch");
+		}
+
+		// ------------------------------------------------------------------ a voice's level
+
+		[Test]
+		public void Level_ScalesTheVolume_WithTheFades_AndIsHeardAtOnce()
+		{
+			AudioConfig config = MakeConfig();
+			config.Volume         = 0.8f;
+			config.FadeInDuration = 1f;
+
+			AudioComponent voice = _spawner.PlayAudio(config);
+			AudioSource source = voice.GetComponent<AudioSource>();
+			Assert.AreEqual(1f, voice.Level, "a play starts at its full level");
+
+			voice.Step(0.5d);
+			voice.Level = 0.5f;
+
+			Assert.AreEqual(0.8f * 0.5f * 0.5f, source.volume, 1e-5f, "half faded in, at half its level, without a step");
+		}
+
+		[TestCase(-1f, 0f)]
+		[TestCase(float.NaN, 0f)]
+		[TestCase(2f, 1f)]
+		public void Level_OutsideZeroToOne_IsTheNearestEnd(float level, float expected)
+		{
+			AudioComponent voice = _spawner.PlayAudio(MakeConfig());
+
+			voice.Level = level;
+
+			Assert.AreEqual(expected, voice.Level);
+			Assert.AreEqual(expected, voice.GetComponent<AudioSource>().volume);
+		}
+
+		[Test]
+		public void Level_IsBackToFull_ForAPooledVoicesNextPlay()
+		{
+			AudioConfig config = MakeConfig();
+			AudioComponent voice = _spawner.PlayAudio(config);
+			voice.Level = 0.25f;
+			voice.Step(1d);
+
+			Assert.AreSame(voice, _spawner.PlayAudio(config));
+			Assert.AreEqual(1f, voice.Level);
+			Assert.AreEqual(1f, voice.GetComponent<AudioSource>().volume);
+		}
+
+		[Test]
+		public void AStopFadeOut_FadesALoopOfOneClipAsItStops_ThoughItNeverStartsItOver()
+		{
+			AudioConfig config = MakeConfig();
+			config.Loop                = true;
+			config.StopFadeOutDuration = 0.5f;
+
+			AudioComponent voice  = _spawner.PlayAudio(config);
+			AudioSource    source = voice.GetComponent<AudioSource>();
+			for (int i = 0; i < 5; i++)
+			{
+				voice.Step(1d);
+			}
+
+			Assert.IsTrue(source.loop, "its source loops the clip");
+			Assert.AreEqual(1f, source.volume, "held at full, never faded between passes");
+
+			voice.Stop();
+			voice.Step(0.25d);
+			Assert.AreEqual(0.5f, source.volume, 1e-5f, "a quarter second into its stop fade");
+
+			voice.Step(0.25d);
+			Assert.IsFalse(voice.IsPlaying);
+		}
+
+		// ------------------------------------------------------------------ handles
+
+		[Test]
+		public void AHandle_SetsItsPlaysLevel_MovesIt_AndStopsIt()
+		{
+			AudioConfig config = MakeConfig();
+			config.Loop            = true;
+			config.FadeOutDuration = 0.5f;
+
+			AudioComponent voice  = _spawner.PlayAudio(config);
+			var            handle = new VoiceHandle(voice);
+			Assert.IsTrue(handle.IsPlaying);
+			Assert.IsFalse(handle.IsStopping);
+
+			handle.SetLevel(0.5f);
+			handle.MoveTo(new Vector3(1f, 2f, 3f));
+			Assert.AreEqual(0.5f, voice.Level);
+			Assert.AreEqual(0.5f, voice.GetComponent<AudioSource>().volume);
+			Assert.AreEqual(new Vector3(1f, 2f, 3f), voice.transform.position);
+
+			handle.Stop();
+			Assert.IsTrue(handle.IsStopping, "it fades out");
+			Assert.IsTrue(handle.IsPlaying, "until its fade-out is over");
+
+			voice.Step(0.5d);
+			Assert.IsFalse(handle.IsPlaying);
+			Assert.IsFalse(handle.IsStopping);
+		}
+
+		[Test]
+		public void AHandle_ReachesNothing_OnceItsPlayHasEnded_ThoughItsVoicePlaysAgain()
+		{
+			AudioConfig config = MakeConfig();
+			AudioComponent voice  = _spawner.PlayAudio(config);
+			var            handle = new VoiceHandle(voice);
+			voice.Step(1d);
+			Assert.IsFalse(handle.IsPlaying, "its play is over");
+
+			Assert.AreSame(voice, _spawner.PlayAudio(config), "the pooled voice plays again, for someone else");
+			handle.SetLevel(0.25f);
+			handle.MoveTo(new Vector3(5f, 0f, 0f));
+			handle.Stop();
+
+			Assert.IsFalse(handle.IsPlaying, "the later play is not its own");
+			Assert.IsTrue(voice.IsPlaying, "and it leaves it alone");
+			Assert.AreEqual(1f, voice.Level);
+			Assert.AreEqual(Vector3.zero, voice.transform.position);
+		}
+
+		[Test]
+		public void AHandle_ReachesNothing_OnceItsVoiceIsBoundAgain_OrStartedOver()
+		{
+			AudioComponent voice = Track(new GameObject("Own")).AddComponent<AudioComponent>();
+			AudioConfig    loop  = MakeConfig();
+			loop.Loop = true;
+			voice.Init(loop, TimeDomain.Unscaled, null);
+			voice.Play();
+
+			var first = new VoiceHandle(voice);
+			voice.Play();
+			var second = new VoiceHandle(voice);
+			Assert.IsFalse(first.IsPlaying, "started over: a new play");
+			Assert.IsTrue(second.IsPlaying);
+
+			voice.Init(loop, TimeDomain.Unscaled, null);
+			voice.Play();
+			Assert.IsFalse(second.IsPlaying, "bound again: a new play");
+		}
+
+		[Test]
+		public void TheDefaultHandle_AndOneOfNoVoice_HaveNoPlay()
+		{
+			foreach (VoiceHandle handle in new[] { default, new VoiceHandle(null) })
+			{
+				Assert.IsFalse(handle.IsPlaying);
+				Assert.IsFalse(handle.IsStopping);
+				handle.SetLevel(0.5f);
+				handle.MoveTo(Vector3.one);
+				handle.Stop();
+			}
+		}
+
+		[Test]
+		public void AHandle_ReachesNothing_OnceItsVoiceIsDestroyed()
+		{
+			AudioConfig config = MakeConfig();
+			config.Loop = true;
+			AudioComponent voice  = _spawner.PlayAudio(config);
+			var            handle = new VoiceHandle(voice);
+
+			Object.DestroyImmediate(voice.gameObject);
+
+			Assert.IsFalse(handle.IsPlaying);
+			handle.Stop();
+			handle.SetLevel(0.5f);
+			handle.MoveTo(Vector3.one);
+		}
+
+		[Test]
 		public void AStopDuringTheStartDelay_EndsTheVoiceAtOnce()
 		{
 			AudioConfig config = MakeConfig();
@@ -456,6 +646,18 @@ namespace AK.Tests.Utilities
 
 			Assert.AreEqual(0.5f, Music("Music_A").volume, 1e-5f, "its fade-in carries on");
 			Assert.IsNull(Music("Music_B").clip);
+		}
+
+		// ------------------------------------------------------------------ the mixer
+
+		[Test]
+		public void TheMainMixer_RunsOnUnscaledTime_SoItsPausedSnapshotMovesInAPausedGame()
+		{
+			var mixer = AssetDatabase.LoadAssetAtPath<AudioMixer>("Packages/com.invertiblematrix.ugfw/Content/Audio/Mixers/MainMixer.mixer");
+
+			Assert.IsNotNull(mixer);
+			Assert.AreEqual(AudioMixerUpdateMode.UnscaledTime, mixer.updateMode);
+			Assert.IsNotNull(mixer.FindSnapshot("Paused"));
 		}
 
 		// ------------------------------------------------------------------ ducking

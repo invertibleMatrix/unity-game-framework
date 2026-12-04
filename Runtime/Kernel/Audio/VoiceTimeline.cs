@@ -20,8 +20,18 @@ namespace AK.Kernel.Audio
 		/// <summary>Each clip fades in over this.</summary>
 		public readonly double FadeIn;
 
-		/// <summary>Each clip fades out over this before the next one starts, and the voice fades out over it when it stops.</summary>
+		/// <summary>
+		/// Each clip fades out over this before the next one starts, and the voice fades out over it when it stops, unless
+		/// it has a <see cref="StopFade"/>.
+		/// </summary>
 		public readonly double FadeOut;
+
+		/// <summary>
+		/// Above zero, the voice fades out over this when it stops, on request or at its stop-after time, in place of
+		/// <see cref="FadeOut"/>, which then fades its clips alone. A loop of one clip with a stop fade and no fade-out
+		/// loops without a seam and still fades out as it stops.
+		/// </summary>
+		public readonly double StopFade;
 
 		/// <summary>Above zero, the longest a clip is held at full volume before it fades out.</summary>
 		public readonly double LoopInterval;
@@ -34,6 +44,12 @@ namespace AK.Kernel.Audio
 
 		public VoiceTiming(double startDelay, double stopAfter, double fadeIn, double fadeOut, double loopInterval,
 		                   bool loop, bool playEveryClip)
+			: this(startDelay, stopAfter, fadeIn, fadeOut, loopInterval, loop, playEveryClip, 0d)
+		{
+		}
+
+		public VoiceTiming(double startDelay, double stopAfter, double fadeIn, double fadeOut, double loopInterval,
+		                   bool loop, bool playEveryClip, double stopFade)
 		{
 			StartDelay    = Positive(startDelay);
 			StopAfter     = Positive(stopAfter);
@@ -42,7 +58,11 @@ namespace AK.Kernel.Audio
 			LoopInterval  = Positive(loopInterval);
 			Loop          = loop;
 			PlayEveryClip = playEveryClip;
+			StopFade      = Positive(stopFade);
 		}
+
+		/// <summary>What the voice fades out over as it stops: its <see cref="StopFade"/> when it has one, else its <see cref="FadeOut"/>.</summary>
+		public double StoppingFade => StopFade > 0d ? StopFade : FadeOut;
 
 		private static double Positive(double seconds) => seconds > 0d ? seconds : 0d;
 	}
@@ -95,9 +115,15 @@ namespace AK.Kernel.Audio
 	/// the voice loops or plays every clip, and the first one otherwise. A looping voice starts
 	/// over after its last clip; any other voice ends there.</para>
 	///
-	/// <para>Stopping fades out from wherever the voice is, over its fade-out, then ends it: on
-	/// request with <see cref="Stop"/>, or by itself at its stop-after time, checked at every step.
-	/// A voice that is silent when it stops, as during its start delay, ends at once.</para>
+	/// <para>A looping voice of one clip, with no fade-out and no loop interval, holds that clip
+	/// from its start until it is stopped: its player loops it without a seam, where starting it
+	/// over at a step would skip back by however late the step came. A stop fade still fades it out
+	/// as it stops.</para>
+	///
+	/// <para>Stopping fades out from wherever the voice is, over its stop fade where it has one and
+	/// its fade-out otherwise (<see cref="VoiceTiming.StoppingFade"/>), then ends it: on request with
+	/// <see cref="Stop"/>, or by itself at its stop-after time, checked at every step. A voice that is
+	/// silent when it stops, as during its start delay, ends at once.</para>
 	///
 	/// <para>A clip starts at the step that starts it: time a step carries past the end of the
 	/// start delay or of a fade-out is not counted into the new clip. Within a clip it is, so a
@@ -150,7 +176,7 @@ namespace AK.Kernel.Audio
 			_hold           = 0d;
 			_clipsStarted   = false;
 			_sinceFirstClip = 0d;
-			_stopAt         = Math.Max(0d, timing.StopAfter - timing.FadeOut);
+			_stopAt         = Math.Max(0d, timing.StopAfter - timing.StoppingFade);
 			_gain           = 0f;
 			_fadeFrom       = 0f;
 
@@ -166,10 +192,17 @@ namespace AK.Kernel.Audio
 		/// <summary>
 		/// Reports how long the clip just started plays, in seconds: its length at the speed it
 		/// plays at. Call it after every <see cref="VoiceCue.StartClip"/>, before the next step; a
-		/// clip never reported is held for no time. Zero, less or NaN counts as zero.
+		/// clip never reported is held for no time. Zero, less or NaN counts as zero. A looping
+		/// voice of one clip with no fade-out and no loop interval holds it whatever it reports.
 		/// </summary>
 		public void ClipStarted(double playingSeconds)
 		{
+			if (HoldsItsOneClip)
+			{
+				_hold = double.PositiveInfinity;
+				return;
+			}
+
 			double hold = playingSeconds - _timing.FadeOut;
 			if (!(hold > 0d)) hold = 0d;
 
@@ -238,9 +271,9 @@ namespace AK.Kernel.Audio
 						return NextClip();
 
 					case VoiceStage.Stopping:
-						if (_elapsed < _timing.FadeOut)
+						if (_elapsed < _timing.StoppingFade)
 						{
-							_gain = Faded(_fadeFrom, _elapsed, _timing.FadeOut);
+							_gain = Faded(_fadeFrom, _elapsed, _timing.StoppingFade);
 							return VoiceCue.None;
 						}
 
@@ -302,15 +335,15 @@ namespace AK.Kernel.Audio
 			return BeginClip(next);
 		}
 
-		/// <summary>Fades out from the gain now, <paramref name="elapsed"/> into the fade-out. A silent voice ends at once.</summary>
+		/// <summary>Fades out from the gain now, <paramref name="elapsed"/> into the stopping fade. A silent voice ends at once.</summary>
 		private VoiceCue BeginStopping(double elapsed)
 		{
-			if (_gain <= 0f || !(elapsed < _timing.FadeOut)) return End();
+			if (_gain <= 0f || !(elapsed < _timing.StoppingFade)) return End();
 
 			_fadeFrom = _gain;
 			_elapsed  = elapsed;
 			_stage    = VoiceStage.Stopping;
-			_gain     = Faded(_fadeFrom, elapsed, _timing.FadeOut);
+			_gain     = Faded(_fadeFrom, elapsed, _timing.StoppingFade);
 			return VoiceCue.None;
 		}
 
@@ -320,6 +353,9 @@ namespace AK.Kernel.Audio
 			_gain  = 0f;
 			return VoiceCue.End;
 		}
+
+		// Each pass would only start over the clip its player is looping already.
+		private bool HoldsItsOneClip => _timing.Loop && _clipsPerPass == 1 && _timing.FadeOut <= 0d && _timing.LoopInterval <= 0d;
 
 		private static float Faded(float from, double elapsed, double duration) => (float)(from * (1d - elapsed / duration));
 	}
